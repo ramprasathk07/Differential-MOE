@@ -32,21 +32,21 @@ import pandas as pd
 from matplotlib.ticker import MultipleLocator
 
 # ---- validated palette (light mode; same instance as make_figures_wandb.py) --
-SURFACE = "#fcfcfb"
+SURFACE = "#ffffff"
 INK = "#0b0b0b"       # primary text
 SECOND = "#52514e"    # secondary text
 MUTED = "#898781"     # axis labels / source
 GRID = "#e1e0d9"      # hairline gridline
 AXIS = "#c3c2b7"      # baseline / spine
-BLUE = "#2a78d6"      # categorical slot 1
-ORANGE = "#eb6834"    # categorical slot 2
-AQUA = "#1baf7a"      # categorical slot 3
-YELLOW = "#eda100"    # categorical slot 4
+BASE = "#7d7c77"      # neutral: the Dense baseline every cell is compared against
+BLUE = "#257de0"      # categorical slots 1-3, validated all-pairs (light)
+ORANGE = "#f47230"
+AQUA = "#00b894"
 
 plt.rcParams.update({
     "font.family": "sans-serif",
-    "font.sans-serif": ["Segoe UI", "DejaVu Sans", "Arial"],
-    "font.size": 11,
+    "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+    "font.size": 10.5,
     "figure.facecolor": SURFACE,
     "axes.facecolor": SURFACE,
     "savefig.facecolor": SURFACE,
@@ -61,7 +61,18 @@ plt.rcParams.update({
 
 HERE = os.path.dirname(os.path.abspath(__file__))   # scripts/
 ROOT = os.path.dirname(HERE)                        # repo root
-OUT = os.path.join(ROOT, "assets")                  # published: README embeds these
+OUT = os.path.join(ROOT, "assets")                  # README figures
+REPORT = os.path.join(ROOT, "eval_reports", "s_tier")  # evaluation report figures
+REPORT_NAMES = {
+    "fig_p1_val_nll.png": "validation_nll.png",
+    "fig_p1_train_loss.png": "training_loss.png",
+    "fig_p1_delta_vs_dense.png": "delta_vs_dense.png",
+    "fig_p1_delta.png": "delta_vs_moe.png",
+    "fig_p1_interaction.png": "interaction.png",
+    "fig_p1_walltime.png": "walltime.png",
+    "fig_p1_domain_nll.png": "domain_nll.png",
+    "fig_p2_position.png": "position.png",
+}
 BLOG_OUT = os.path.join(ROOT, "docs/blog/assets")   # blogs use RELATIVE assets/ links,
 #                                                     which resolve here -- mirror every
 #                                                     figure or the blogs show stale PNGs
@@ -70,16 +81,15 @@ EXPORT = os.path.join(ROOT, "docs/blog/runs_export")  # local artifacts, not pub
 os.makedirs(OUT, exist_ok=True)
 
 TOK_PER_STEP = 65536          # batch 2 x accum 32 x 2 GPUs x seq 512
-SOURCE = "source: logged training histories · BabyLM strict · Kaggle 2×T4"
 
 # entity -> color, fixed. A run keeps its hue in every figure, and the slot order
 # here is the order the palette was validated in (adjacent pairlist -- the right
 # one for lines and grouped bars). A run with no data is skipped, not recoloured.
 RUNS = {
-    "s_dense":   {"label": "Dense",      "color": BLUE},
+    "s_dense":   {"label": "Dense",      "color": BASE},
+    "s_diff":    {"label": "Diff-Dense", "color": BLUE},
     "s_moe":     {"label": "MoE",        "color": ORANGE},
     "s_diffmoe": {"label": "Diff-MoE",   "color": AQUA},
-    "s_diff":    {"label": "Diff-Dense", "color": YELLOW},
 }
 
 
@@ -92,9 +102,8 @@ def base(ax):
         ax.spines[s].set_color(AXIS)
 
 
-def titles(ax, title, subtitle):
-    ax.set_title(title, color=INK, fontsize=14, fontweight="600", loc="left", pad=22)
-    ax.text(0, 1.02, subtitle, transform=ax.transAxes, color=SECOND, fontsize=10.5, va="bottom")
+def titles(ax, title):
+    ax.set_title(title, color=INK, fontsize=12.5, fontweight="bold", loc="left", pad=10)
 
 
 def endlabel(ax, x, y, text, color, dx=28, dy=0, ha="left"):
@@ -107,17 +116,18 @@ def endlabel(ax, x, y, text, color, dx=28, dy=0, ha="left"):
                 clip_on=False)
 
 
-def source(fig, text=SOURCE):
-    fig.text(0.008, 0.012, text, color=MUTED, fontsize=8.5, ha="left")
-
-
 def save(fig, fname):
     """Write to the published assets dir AND mirror into docs/blog/assets, which
     is where the blogs' relative image links actually point."""
-    fig.savefig(os.path.join(OUT, fname))
+    if fname in REPORT_NAMES:
+        os.makedirs(REPORT, exist_ok=True)
+        path = os.path.join(REPORT, REPORT_NAMES[fname])
+    else:
+        path = os.path.join(OUT, fname)
+    fig.savefig(path)
     os.makedirs(BLOG_OUT, exist_ok=True)
     import shutil
-    shutil.copy2(os.path.join(OUT, fname), os.path.join(BLOG_OUT, fname))
+    shutil.copy2(path, os.path.join(BLOG_OUT, fname))
 
 
 # ---- load the three histories ----------------------------------------------
@@ -172,30 +182,13 @@ def fig_val_nll():
             continue
         v = C[run]["val"]
         ax.plot(v.step, v.nll, "-", lw=2, color=meta["color"], label=meta["label"], zorder=3)
-        ax.plot(v.step, v.nll, "o", ms=5, color=meta["color"], mec=SURFACE, mew=1.5, zorder=4)
-    # all four now end at step 2900 within 0.06 nats -- fan the labels out
-    # vertically in the same top-to-bottom order as the endpoints. The whole fan
-    # is biased upward so the lowest label clears the x tick labels underneath.
-    dy = {"s_dense": 30, "s_diff": 23, "s_moe": 11, "s_diffmoe": 2}
-    for run, meta in RUNS.items():
-        if run not in C:
-            continue
-        v = C[run]["val"]
-        endlabel(ax, v.step.iloc[-1], v.nll.iloc[-1],
-                 f"{meta['label']}  {v.nll.iloc[-1]:.3f}", meta["color"], dx=16,
-                 dy=dy.get(run, 0))
-    titles(ax, "Validation NLL: the four cells, step for step",
-           "Lower is better. Measured every 250 steps on the identical held-out slice.")
-    ax.set_xlabel("optimizer step")
-    ax.set_ylabel("validation NLL (nats/token)")
-    # the four direct labels sit to the right of step 2900 and are ~700 steps
-    # wide in data units; the limit leaves room for them, the explicit ticks stop
-    # at the last real step so no axis label appears underneath one
-    ax.set_xlim(0, 3750)
+    titles(ax, "Validation NLL")
+    ax.set_xlabel("Optimizer step")
+    ax.set_ylabel("NLL (nats/token)")
+    ax.set_xlim(0, 3000)
     ax.set_xticks(range(0, 3001, 500))
     ax.legend(frameon=False, loc="upper right", labelcolor=SECOND, fontsize=10.5)
-    source(fig)
-    fig.tight_layout(rect=[0, 0.03, 1, 1])
+    fig.tight_layout()
     save(fig, "fig_p1_val_nll.png")
     plt.close(fig)
     print("wrote fig_p1_val_nll.png")
@@ -203,9 +196,7 @@ def fig_val_nll():
 
 # ---- fig 2: head-to-head delta against a named baseline ---------------------
 def fig_delta(baseline="s_moe", others=("s_diffmoe",), fname="fig_p1_delta.png",
-              title="What differential attention adds to a mixture of experts",
-              subtitle=("Validation NLL minus the MoE run at the same step. "
-                        "Below zero = differential attention is ahead.")):
+              title="Validation NLL difference from MoE"):
     if baseline not in C:
         print(f"skip delta: no {baseline} baseline")
         return
@@ -223,18 +214,15 @@ def fig_delta(baseline="s_moe", others=("s_diffmoe",), fname="fig_p1_delta.png",
         d = (v.loc[common] - b.loc[common])
         ax.plot(common, d.values, "-", lw=2, color=RUNS[run]["color"],
                 label=f"{RUNS[run]['label']} − {RUNS[baseline]['label']}", zorder=3)
-        ax.plot(common, d.values, "o", ms=5, color=RUNS[run]["color"],
-                mec=SURFACE, mew=1.5, zorder=4)
         endlabel(ax, common[-1], d.values[-1], f"{d.values[-1]:+.3f}",
                  RUNS[run]["color"], dx=16, dy=0)
-    titles(ax, title, subtitle)
-    ax.set_xlabel("optimizer step")
-    ax.set_ylabel(f"Δ validation NLL vs {RUNS[baseline]['label']} (nats)")
+    titles(ax, title)
+    ax.set_xlabel("Optimizer step")
+    ax.set_ylabel(f"ΔNLL vs {RUNS[baseline]['label']} (nats)")
     ax.set_xlim(0, 3050)
     ax.xaxis.set_major_locator(MultipleLocator(500))
     ax.legend(frameon=False, loc="upper right", labelcolor=SECOND, fontsize=10.5)
-    source(fig)
-    fig.tight_layout(rect=[0, 0.03, 1, 1])
+    fig.tight_layout()
     save(fig, fname)
     plt.close(fig)
     print("wrote", fname)
@@ -260,17 +248,15 @@ def fig_interaction():
     fig, ax = plt.subplots(figsize=(9.4, 5.4))
     base(ax)
     ax.axhline(0, color=AXIS, lw=1.4, zorder=2)
-    ax.text(60, 0.003, "dense baseline", color=MUTED, fontsize=9.5, va="bottom")
+    ax.text(3450, 0.003, "Dense baseline", color=MUTED, fontsize=9.5, va="bottom", ha="right")
 
     for run, series in (("s_diff", d_diff), ("s_moe", d_moe), ("s_diffmoe", d_both)):
         s = series.loc[steps]
         ax.plot(steps, s.values, "-", lw=2, color=RUNS[run]["color"],
                 label=f"{RUNS[run]['label']} − Dense", zorder=3)
-        ax.plot(steps, s.values, "o", ms=5, color=RUNS[run]["color"],
-                mec=SURFACE, mew=1.5, zorder=4)
     # the prediction is not an entity, so it wears neutral ink, not a series hue
     ax.plot(steps, additive.values, "--", lw=2, color=MUTED, zorder=3,
-            label="additive prediction (sum of the two alone)")
+            label="Additive prediction")
 
     gap = d_both.loc[steps].iloc[-1] - additive.iloc[-1]
     x_end = steps[-1]
@@ -280,17 +266,14 @@ def fig_interaction():
                 textcoords="offset points", xytext=(12, 0), color=INK,
                 fontsize=10.5, fontweight="600", va="center")
 
-    titles(ax, "Do the two mechanisms compose?",
-           "Each mechanism's gain over dense, and what stacking them actually delivers "
-           "versus the sum of the parts.")
-    ax.set_xlabel("optimizer step")
-    ax.set_ylabel("Δ validation NLL vs dense (nats)")
+    titles(ax, "Interaction: observed vs additive gain over Dense")
+    ax.set_xlabel("Optimizer step")
+    ax.set_ylabel("ΔNLL vs Dense (nats)")
     # room for the shortfall callout, which hangs off the last point
     ax.set_xlim(0, 3500)
     ax.set_xticks(range(0, 3001, 500))
     ax.legend(frameon=False, loc="lower left", labelcolor=SECOND, fontsize=10)
-    source(fig)
-    fig.tight_layout(rect=[0, 0.03, 1, 1])
+    fig.tight_layout()
     save(fig, "fig_p1_interaction.png")
     plt.close(fig)
     print("wrote fig_p1_interaction.png")
@@ -307,7 +290,6 @@ def fig_walltime():
         hours = v.step * TOK_PER_STEP / C[run]["tok_s"] / 3600
         ax.plot(hours, v.nll, "-", lw=2, color=meta["color"],
                 label=f"{meta['label']}  ({C[run]['tok_s']:,.0f} tok/s)", zorder=3)
-        ax.plot(hours, v.nll, "o", ms=5, color=meta["color"], mec=SURFACE, mew=1.5, zorder=4)
     # All four finish within ~3 h and ~0.04 nats of each other, so endpoint labels
     # would overplot each other and the neighbouring curves. The legend already
     # carries name + throughput; a marker alone is enough to find each end.
@@ -318,17 +300,15 @@ def fig_walltime():
         hours = v.step * TOK_PER_STEP / C[run]["tok_s"] / 3600
         ax.plot([hours.iloc[-1]], [v.nll.iloc[-1]], "o", ms=8, color=meta["color"],
                 mec=SURFACE, mew=2, zorder=5)
-    titles(ax, "The same four runs, priced in GPU-hours",
-           "Step-for-step is not what a free-tier budget buys. This is quality per hour of 2×T4.")
-    ax.set_xlabel("GPU-hours (2×T4, from each run's measured throughput)")
-    ax.set_ylabel("validation NLL (nats/token)")
+    titles(ax, "Validation NLL vs wall-clock time")
+    ax.set_xlabel("Hours on 2× T4 (measured throughput)")
+    ax.set_ylabel("NLL (nats/token)")
     # the slowest run finishes at 10.3 h; anything beyond ~11 is dead space that
     # flattens every curve and hides the gaps this figure exists to show
     ax.set_xlim(0, 11)
     ax.xaxis.set_major_locator(MultipleLocator(2))
     ax.legend(frameon=False, loc="upper right", labelcolor=SECOND, fontsize=10.5)
-    source(fig)
-    fig.tight_layout(rect=[0, 0.03, 1, 1])
+    fig.tight_layout()
     save(fig, "fig_p1_walltime.png")
     plt.close(fig)
     print("wrote fig_p1_walltime.png")
@@ -343,27 +323,14 @@ def fig_train_loss():
             continue
         t = C[run]["train"]
         ax.plot(t.step, t.loss, "-", lw=2, color=meta["color"], label=meta["label"], zorder=3)
-    # All four end at 2900 in two tight pairs (dense/diff-dense ~2.71, the two
-    # MoE cells ~2.64), and 0.009 nats is ~1pt of vertical space -- so the labels
-    # are fanned apart by hand, in the same top-to-bottom order as the endpoints.
-    dy = {"s_dense": 20, "s_diff": 6, "s_diffmoe": -8, "s_moe": -22}
-    for run, meta in RUNS.items():
-        if run not in C:
-            continue
-        t = C[run]["train"]
-        endlabel(ax, t.step.iloc[-1], t.loss.iloc[-1],
-                 f"{meta['label']}  {t.loss.iloc[-1]:.3f}", meta["color"],
-                 dx=16, dy=dy.get(run, 0))
-    titles(ax, "Training cross-entropy",
-           "Every logged step, unsmoothed. All four fall the way they should; the gaps are small and real.")
-    ax.set_xlabel("optimizer step")
-    ax.set_ylabel("training loss (nats/token)")
-    ax.set_xlim(0, 3750)
+    titles(ax, "Training loss")
+    ax.set_xlabel("Optimizer step")
+    ax.set_ylabel("Cross-entropy (nats/token)")
+    ax.set_xlim(0, 3000)
     ax.set_ylim(2.4, 5.0)
     ax.set_xticks(range(0, 3001, 500))
     ax.legend(frameon=False, loc="upper right", labelcolor=SECOND, fontsize=10.5)
-    source(fig)
-    fig.tight_layout(rect=[0, 0.03, 1, 1])
+    fig.tight_layout()
     save(fig, "fig_p1_train_loss.png")
     plt.close(fig)
     print("wrote fig_p1_train_loss.png")
@@ -400,15 +367,13 @@ def fig_domain():
     ax.set_yticks(ypos)
     ax.set_yticklabels(order, color=SECOND)
     ax.invert_yaxis()
-    titles(ax, "The six BabyLM domains are not equally hard",
-           "Held-out test NLL per domain, identical windows for every model. Lower is better.")
-    ax.set_xlabel("test NLL (nats/token)")
+    titles(ax, "Test NLL by BabyLM domain")
+    ax.set_xlabel("NLL (nats/token)")
     # domains are sorted easiest-first and the y-axis is inverted, so the top-right
     # of the plot is empty -- the only place a legend does not sit on a bar
     ax.set_xlim(0, 4.35)
     ax.legend(frameon=False, loc="upper right", labelcolor=SECOND, fontsize=10.5)
-    source(fig, "source: scripts/eval_all.py · held-out BabyLM test split · RTX 3060, fp32")
-    fig.tight_layout(rect=[0, 0.03, 1, 1])
+    fig.tight_layout()
     save(fig, "fig_p1_domain_nll.png")
     plt.close(fig)
     print("wrote fig_p1_domain_nll.png")
@@ -443,7 +408,7 @@ def fig_position():
         base(ax)
         ax.set_xlim(0, 512)
         ax.xaxis.set_major_locator(MultipleLocator(128))
-        ax.set_xlabel("position in context window (token index)")
+        ax.set_xlabel("Position in context window")
 
     # ---- panel A: absolute NLL, all four cells --------------------------------
     for run, meta in RUNS.items():
@@ -451,55 +416,99 @@ def fig_position():
             continue
         p = np.array(deep[run]["pos_bucket_nll"])
         axA.plot(pos, p, "-", lw=2, color=meta["color"], label=meta["label"], zorder=3)
-        axA.plot(pos, p, "o", ms=3.5, color=meta["color"], mec=SURFACE, mew=1, zorder=4)
-    axA.set_ylabel("held-out NLL (nats/token)")
-    axA.set_title("All four cells, absolute", color=INK, fontsize=12,
-                  fontweight="600", loc="left", pad=10)
+    axA.set_ylabel("NLL (nats/token)")
+    titles(axA, "Test NLL by position")
     axA.legend(frameon=False, loc="upper right", labelcolor=SECOND, fontsize=10)
 
     # ---- panel B: the same data as a difference against dense -----------------
     # dense is drawn explicitly as its own flat zero line, in its own hue, so the
     # baseline is a labelled series rather than an unexplained axis rule
     axB.plot(pos, np.zeros_like(pos, dtype=float), "-", lw=2, color=RUNS["s_dense"]["color"],
-             zorder=3, label="Dense — baseline")
-    for run in ("s_moe", "s_diffmoe", "s_diff"):
+             zorder=3, label="Dense")
+    for run in ("s_diff", "s_moe", "s_diffmoe"):
         if run not in deep:
             continue
         d = np.array(deep[run]["pos_bucket_nll"]) - dense_pos
         r = np.corrcoef(pos, d)[0, 1]
         axB.plot(pos, d, "-", lw=2, color=RUNS[run]["color"], zorder=3,
-                 label=f"{RUNS[run]['label']} − Dense   (r = {r:+.2f})")
-        axB.plot(pos, d, "o", ms=3.5, color=RUNS[run]["color"], mec=SURFACE, mew=1, zorder=4)
-    axB.set_ylabel("Δ NLL vs dense (nats)")
-    axB.set_title("Difference against the dense baseline", color=INK, fontsize=12,
-                  fontweight="600", loc="left", pad=10)
+                 label=f"{RUNS[run]['label']}  (r = {r:+.2f})")
+    axB.set_ylabel("ΔNLL vs Dense (nats)")
+    titles(axB, "Difference from Dense")
     # every curve is at or below the baseline past position ~64, so the band just
     # under the title is the only region no series crosses
     axB.set_ylim(top=0.062)
     axB.legend(frameon=False, loc="upper right", labelcolor=SECOND, fontsize=10,
                ncol=2, columnspacing=1.4, handlelength=1.6)
 
-    fig.suptitle("Differential attention's advantage grows with context; MoE's barely does",
-                 color=INK, fontsize=14, fontweight="600", x=0.006, ha="left", y=0.985)
-    fig.text(0.006, 0.928,
-             "Held-out NLL resolved by position in the 512-token window. Every model saw "
-             "identical windows. Lower is better; below zero beats dense.",
-             color=SECOND, fontsize=10.5, ha="left")
-    source(fig, "source: scripts/eval_deep.py · 1,600 held-out windows · identical windows per model")
-    fig.tight_layout(rect=[0, 0.03, 1, 0.90])
+    fig.tight_layout()
     save(fig, "fig_p2_position.png")
     plt.close(fig)
     print("wrote fig_p2_position.png")
 
 
+# ---- README headline figure: training curve + position effect, one image ----
+def fig_results():
+    """Two equal panels with one shared legend, sized to be read at README width.
+    (a) zooms past step 500, where the cells separate; (b) is the position test,
+    smoothed for readability, with r computed on the unsmoothed buckets."""
+    p = os.path.join(EXPORT, "eval_deep.json")
+    if not os.path.exists(p) or any(r not in C for r in RUNS):
+        print("skip results: needs eval_deep.json and all four histories")
+        return
+    with open(p) as f:
+        deep = json.load(f)
+    dense_pos = np.array(deep["s_dense"]["pos_bucket_nll"])
+    n = len(dense_pos)
+    pos = np.arange(n) * (512 // n) + (512 // n) // 2
+
+    with plt.rc_context({"font.size": 12}):
+        fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4.6))
+        for ax in (a, b):
+            base(ax)
+
+        for run, meta in RUNS.items():
+            v = C[run]["val"]
+            v = v[v.step >= 500]
+            a.plot(v.step, v.nll, "-", lw=2, color=meta["color"], label=meta["label"], zorder=3)
+            a.plot(v.step, v.nll, "o", ms=4.5, color=meta["color"], mec=SURFACE, mew=1, zorder=4)
+        titles(a, "(a) Validation NLL")
+        a.set_xlabel("Optimizer step")
+        a.set_ylabel("NLL (nats/token)")
+        a.set_xlim(400, 3000)
+        a.set_xticks(range(500, 3001, 500))
+
+        b.plot([0, 512], [0, 0], "-", lw=2, color=RUNS["s_dense"]["color"], zorder=2)
+        for run in ("s_diff", "s_moe", "s_diffmoe"):
+            d = np.array(deep[run]["pos_bucket_nll"]) - dense_pos
+            r = np.corrcoef(pos, d)[0, 1]
+            smooth = pd.Series(d).rolling(3, center=True, min_periods=1).mean().values
+            b.plot(pos, smooth, "-", lw=2, color=RUNS[run]["color"], zorder=3)
+            b.annotate(f"r = {r:+.2f}".replace("-", "−"), (pos[-1], smooth[-1]),
+                       textcoords="offset points", xytext=(8, 0), va="center",
+                       color=INK, fontsize=10.5)
+        titles(b, "(b) Test NLL difference from Dense, by position")
+        b.set_xlabel("Position in 512-token context")
+        b.set_ylabel("ΔNLL vs Dense (nats)")
+        b.set_xlim(0, 580)
+        b.set_xticks(range(0, 513, 128))
+
+        handles, labels = a.get_legend_handles_labels()
+        line_handles = [h for h, l in zip(handles, labels)]
+        fig.legend(line_handles, labels, loc="upper center", ncol=4, frameon=False,
+                   bbox_to_anchor=(0.5, 1.0), labelcolor=SECOND, handlelength=2.2)
+        fig.tight_layout(rect=[0, 0, 1, 0.92])
+        save(fig, "fig_s_results.png")
+        plt.close(fig)
+    print("wrote fig_s_results.png")
+
+
 if __name__ == "__main__":
+    fig_results()
     fig_val_nll()
     fig_delta()                       # Part 1's pairing: Diff-MoE vs MoE
     fig_delta(baseline="s_dense", others=("s_diff", "s_moe", "s_diffmoe"),
               fname="fig_p1_delta_vs_dense.png",
-              title="How much each mechanism buys over a plain dense transformer",
-              subtitle=("Validation NLL minus the dense run at the same step, "
-                        "at identical active-parameter cost. Below zero = better than dense."))
+              title="Validation NLL difference from Dense")
     fig_interaction()
     fig_walltime()
     fig_train_loss()
